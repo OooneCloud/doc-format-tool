@@ -147,14 +147,14 @@ def _oxml_new(tag, **attrs):
     return el
 
 
-def _polish_docx(docx_path, log=print):
-    """转换后微调：超宽图片等比缩到页宽以内、独占段落的图片居中"""
+def _polish_docx(docx_path, log=print, max_w_cm=16.5):
+    """转换后微调：超宽图片等比缩到指定宽度以内、独占段落的图片居中"""
     import docx
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
     from docx.shared import Emu
     doc = docx.Document(docx_path)
-    max_w = Emu(int(16.5 * 360000))  # 16.5cm：A4 宽减去左右页边距再留余量
+    max_w = Emu(int(max_w_cm * 360000))  # 1cm = 360000 EMU
     for shp in doc.inline_shapes:
         try:
             if shp.width and shp.width > max_w:
@@ -171,10 +171,11 @@ def _polish_docx(docx_path, log=print):
     doc.save(docx_path)
 
 
-def md_file_to_docx(md_path, docx_path, log=print):
+def md_file_to_docx(md_path, docx_path, log=print, img_width_cm=None):
     """单个 md → docx，由 pandoc 完成转换，支持表格/代码块/图片/嵌套列表。
     本地图片（相对/绝对路径）与网络图片都会嵌入文档。
-    挂载定制的 reference.docx，让 Word 排版与 PDF 风格一致。"""
+    挂载定制的 reference.docx，让 Word 排版与 PDF 风格一致。
+    img_width_cm：图片宽度上限（厘米），None 表示默认页宽 16.5cm。"""
     import pypandoc
     src_dir = os.path.dirname(os.path.abspath(md_path))
     extra = ["--resource-path=%s" % src_dir]
@@ -198,7 +199,8 @@ def md_file_to_docx(md_path, docx_path, log=print):
         except Exception:
             pass
     try:
-        _polish_docx(tmp_docx, log=log)
+        _polish_docx(tmp_docx, log=log,
+                     max_w_cm=img_width_cm if img_width_cm else 16.5)
     except Exception:
         log("    提示：图片排版微调失败（不影响内容），详见 error.log")
         try:
@@ -677,13 +679,22 @@ def _find_browser():
     return None
 
 
-def _pdf_css():
-    """GitHub 风格的 A4 打印样式（浅色），附 pygments 代码高亮配色"""
+def _pdf_css(img_width_cm=None):
+    """GitHub 风格的 A4 打印样式（浅色），附 pygments 代码高亮配色。
+    img_width_cm：图片宽度上限（厘米）；None 表示不超过页面内容区宽度。"""
     try:
         from pygments.formatters import HtmlFormatter
         pyg_css = HtmlFormatter(style="friendly").get_style_defs(".codehilite")
     except Exception:
         pyg_css = ""
+    if img_width_cm:
+        img_css = ("img { max-width: %.1fcm; max-height: 235mm; height: auto; "
+                   "display: block; margin: .45em auto; "
+                   "break-inside: avoid; page-break-inside: avoid; }"
+                   % img_width_cm)
+    else:
+        img_css = ("img { max-width: 100%; max-height: 235mm; height: auto; "
+                   "break-inside: avoid; page-break-inside: avoid; }")
     return """
 @page { size: A4 portrait; margin: 20mm 17mm 22mm 17mm;
   @bottom-center { content: counter(page) " / " counter(pages);
@@ -704,8 +715,7 @@ h6 { font-size: .88em; color: #59636e; }
 p { margin: .6em 0; }
 a { color: #0969da; text-decoration: none; }
 strong, b { font-weight: 600; }
-img { max-width: 100%; max-height: 235mm; height: auto;
-  break-inside: avoid; page-break-inside: avoid; }
+__IMG_RULE__
 hr { height: 1px; border: 0; background: #d1d9e0; margin: 1.4em 0; }
 blockquote { margin: .8em 0; padding: .05em 1em; color: #59636e;
   border-left: .25em solid #d1d9e0; }
@@ -732,7 +742,7 @@ ul, ol { padding-left: 1.6em; margin: .45em 0; }
 li { margin: .18em 0; }
 li > p { margin: .3em 0; }
 del { color: #59636e; }
-""" + pyg_css
+""".replace("__IMG_RULE__", img_css) + pyg_css
 
 
 def _absolutize_images(body, md_dir):
@@ -770,7 +780,7 @@ def _install_pdf(tmp_pdf, pdf_path):
                            "请关闭它之后重新转换：%s" % pdf_path)
 
 
-def _md_to_pdf_browser(md_path, pdf_path, log=print):
+def _md_to_pdf_browser(md_path, pdf_path, log=print, img_width_cm=None):
     """浏览器排版引擎：md → GitHub 风格 HTML → 无头 Edge/Chrome 打印成 PDF。
     中文换行、表格、文内锚点、代码高亮都由浏览器原生支持，图片自动缩放。"""
     md_dir = os.path.dirname(os.path.abspath(md_path))
@@ -778,7 +788,7 @@ def _md_to_pdf_browser(md_path, pdf_path, log=print):
     body, tmpdir = _prep_images(body, md_dir, log=log)
     try:
         body = _absolutize_images(body, md_dir)
-        html = _wrap_html(body, _pdf_css())
+        html = _wrap_html(body, _pdf_css(img_width_cm))
         html_path = os.path.join(tmpdir, "print.html")
         with open(html_path, "w", encoding="utf-8") as f:
             f.write(html)
@@ -803,12 +813,14 @@ def _md_to_pdf_browser(md_path, pdf_path, log=print):
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def md_file_to_pdf(md_path, pdf_path, log=print):
+def md_file_to_pdf(md_path, pdf_path, log=print, img_width_cm=None):
     """单个 md → pdf。优先浏览器排版引擎（效果最好），
-    没有 Edge/Chrome 或其失败时退回内置 xhtml2pdf 引擎。"""
+    没有 Edge/Chrome 或其失败时退回内置 xhtml2pdf 引擎。
+    img_width_cm：图片宽度上限（厘米），None 表示不超过页面内容区。"""
     if _find_browser():
         try:
-            _md_to_pdf_browser(md_path, pdf_path, log=log)
+            _md_to_pdf_browser(md_path, pdf_path, log=log,
+                               img_width_cm=img_width_cm)
             return
         except Exception:
             log("    提示：浏览器排版引擎失败，改用内置引擎重试…（详见 error.log）")
@@ -931,9 +943,11 @@ def pdf_file_to_images(pdf_path, out_dir, dpi=400, fmt="png"):
     return made
 
 
-def batch_convert(kind, files, out_dir=None, dpi=400, img_fmt="png", log=print):
+def batch_convert(kind, files, out_dir=None, dpi=400, img_fmt="png", log=print,
+                  img_width_cm=None):
     """批量转换。out_dir 为 None 时输出到源文件所在目录。
     kind: 'docx' | 'pdf' | 'img'
+    img_width_cm：md 中图片的宽度上限（厘米），None 表示默认。
     返回 (成功数, 失败数, 输出路径列表)
     """
     ok = fail = 0
@@ -947,12 +961,12 @@ def batch_convert(kind, files, out_dir=None, dpi=400, img_fmt="png", log=print):
             if kind == "docx":
                 dest_dir = out_dir or src_dir
                 dest = os.path.join(dest_dir, base + ".docx")
-                md_file_to_docx(f, dest, log=log)
+                md_file_to_docx(f, dest, log=log, img_width_cm=img_width_cm)
                 outs.append(dest)
             elif kind == "pdf":
                 dest_dir = out_dir or src_dir
                 dest = os.path.join(dest_dir, base + ".pdf")
-                md_file_to_pdf(f, dest, log=log)
+                md_file_to_pdf(f, dest, log=log, img_width_cm=img_width_cm)
                 outs.append(dest)
             else:  # img
                 dest_dir = out_dir or src_dir
@@ -1218,7 +1232,7 @@ class App(tk.Tk):
 
         self._nav_item(sb, "?", "使用说明", self._open_help, row=5)
 
-        tk.Label(sb, text="v2.0 · 免费离线", bg=C_SIDEBAR, fg="#a5a5a5",
+        tk.Label(sb, text="v2.1 · 免费离线", bg=C_SIDEBAR, fg="#a5a5a5",
                  font=(FONT, self.fs(8))).grid(row=6, column=0, sticky="w",
                                       padx=self.px(16), pady=(6, self.px(12)))
 
@@ -1320,6 +1334,17 @@ class App(tk.Tk):
                                 variable=st["target_var"],
                                 style="Card.TRadiobutton").pack(
                     side="left", padx=(0, self.px(18)), pady=(0, 2))
+            # 图片宽度（对 Word / PDF 都生效）
+            row2 = tk.Frame(inner3, bg=C_CARD)
+            row2.pack(fill="x", pady=(4, 0))
+            tk.Label(row2, text="图片宽度", bg=C_CARD, fg=C_SUB,
+                     font=(FONT, self.fs(9))).pack(side="left")
+            st["imgw_var"] = tk.StringVar(value="")
+            for val, text in (("", "自动"), ("15", "15cm"), ("12", "12cm")):
+                ttk.Radiobutton(row2, text=text, value=val,
+                                variable=st["imgw_var"],
+                                style="Card.TRadiobutton").pack(
+                    side="left", padx=(10, self.px(10)), pady=0)
             btn_row = 5
         else:
             card3, inner3 = self._card(parent, "③ 图片选项")
@@ -1571,26 +1596,30 @@ class App(tk.Tk):
             targets = ["img"]
             dpi = int(st["dpi_var"].get())
             img_fmt = st["fmt_var"].get()
+            img_w = None
         else:
             choice = st["target_var"].get()
             targets = list(TARGET_CHOICE.get(choice, TARGET_CHOICE["both"]))
             dpi, img_fmt = 150, "png"
+            w = st["imgw_var"].get()
+            img_w = float(w) if w else None
 
         self._set_busy(True)
         name = " + ".join(TARGET_NAME[t] for t in targets)
         self._log("—— 开始转换（%s），共 %d 个文件 ——" % (name, len(files)))
         threading.Thread(target=self._worker,
-                         args=(targets, files, out_dir, dpi, img_fmt),
+                         args=(targets, files, out_dir, dpi, img_fmt, img_w),
                          daemon=True).start()
 
-    def _worker(self, targets, files, out_dir, dpi, fmt):
+    def _worker(self, targets, files, out_dir, dpi, fmt, img_w=None):
         ok = fail = 0
         outs = []
         try:
             for t in targets:
                 if len(targets) > 1:
                     self._log("—— 转换为 %s ——" % TARGET_NAME[t])
-                o, f, out = batch_convert(t, files, out_dir, dpi, fmt, log=self._log)
+                o, f, out = batch_convert(t, files, out_dir, dpi, fmt,
+                                          log=self._log, img_width_cm=img_w)
                 ok += o
                 fail += f
                 outs.extend(out)
