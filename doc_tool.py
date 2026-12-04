@@ -1326,17 +1326,20 @@ class App(tk.Tk):
         if kind == "md":
             card3, inner3 = self._card(parent, "③ 转换格式")
             card3.grid(row=4, column=0, sticky="ew", pady=(self.px(12), 0))
+            # 第一行：转换格式
+            row1 = tk.Frame(inner3, bg=C_CARD)
+            row1.pack(fill="x")
             st["target_var"] = tk.StringVar(value="both")
             for val, text in (("word", ".docx"),
                               ("pdf", ".pdf"),
                               ("both", "Both")):
-                ttk.Radiobutton(inner3, text=text, value=val,
+                ttk.Radiobutton(row1, text=text, value=val,
                                 variable=st["target_var"],
                                 style="Card.TRadiobutton").pack(
-                    side="left", padx=(0, self.px(18)), pady=(0, 2))
-            # 图片宽度（对 Word / PDF 都生效）
+                    side="left", padx=(0, self.px(18)), pady=0)
+            # 第二行：图片宽度（对 Word / PDF 都生效）
             row2 = tk.Frame(inner3, bg=C_CARD)
-            row2.pack(fill="x", pady=(4, 0))
+            row2.pack(fill="x", pady=(3, 0))
             tk.Label(row2, text="图片宽度", bg=C_CARD, fg=C_SUB,
                      font=(FONT, self.fs(9))).pack(side="left")
             st["imgw_var"] = tk.StringVar(value="")
@@ -1344,7 +1347,7 @@ class App(tk.Tk):
                 ttk.Radiobutton(row2, text=text, value=val,
                                 variable=st["imgw_var"],
                                 style="Card.TRadiobutton").pack(
-                    side="left", padx=(10, self.px(10)), pady=0)
+                    side="left", padx=(8, self.px(4)), pady=0)
             btn_row = 5
         else:
             card3, inner3 = self._card(parent, "③ 图片选项")
